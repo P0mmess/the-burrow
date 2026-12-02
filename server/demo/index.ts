@@ -18,6 +18,7 @@ import { deriveMapKind, houseDisplayName, mapSeedAreas } from '../modules/map/se
 import { ROOM_NAMES as MUSIC_ROOM_NAMES, type MusicItem } from '../modules/music/store.ts';
 import { agoWords, type StoredItem } from '../modules/pensieve/items.ts';
 import type { LibraryYear } from '../modules/pensieve/sync.ts';
+import { readFamilyConfig } from '../seed.ts';
 
 const ROOT = join(import.meta.dir, '../..');
 const DEMO_DIR = join(ROOT, 'client/public/demo');
@@ -118,6 +119,50 @@ export function isMusicDemo(): boolean {
 }
 
 // ---------------------------------------------------------------------------
+// Demo cast: in-memory demo events and photos name the configured family
+// ---------------------------------------------------------------------------
+
+const DEMO_KIDS = ['Maya', 'Leo', 'Nora', 'Eli'] as const;
+
+/**
+ * Who the demo calendar and demo photos talk about. Read from the active family
+ * config (family.local.json when present) so a customized household does not see
+ * the sample children's names on its wall before Google Calendar or Immich is
+ * connected. The shipped demo family maps back onto itself unchanged. Nothing
+ * here is written to SQLite (demo providers stay in memory).
+ */
+export function demoCast(): { parent2: string; kid: (slot: number) => string } {
+  let parents: string[] = [];
+  let kids: string[] = [];
+  try {
+    const members = readFamilyConfig().members;
+    parents = members.filter((m) => m.role === 'admin').map((m) => m.name);
+    kids = members.filter((m) => m.role === 'member').map((m) => m.name);
+  } catch {
+    /* Unreadable config: fall back to the sample names. */
+  }
+  return {
+    parent2: parents[1] ?? parents[0] ?? 'Sam',
+    kid: (slot: number) => (kids.length ? kids[slot % kids.length]! : DEMO_KIDS[slot % DEMO_KIDS.length]!),
+  };
+}
+
+/** One demo face per name: a two-child family must not tag the same child twice. */
+function castPeople(cast: ReturnType<typeof demoCast>, slots: (keyof typeof DEMO_PERSON_IDS)[]) {
+  const seen = new Set<string>();
+  const people: { id: string; name: string }[] = [];
+  for (const slot of slots) {
+    const name = cast.kid(DEMO_SLOT[slot]);
+    if (seen.has(name)) continue;
+    seen.add(name);
+    people.push({ id: DEMO_PERSON_IDS[slot], name });
+  }
+  return people;
+}
+
+const DEMO_SLOT = { maya: 0, leo: 1, nora: 2, eli: 3 } as const;
+
+// ---------------------------------------------------------------------------
 // 1. Calendar Demo Provider (ISC-15, ISC-18)
 // ---------------------------------------------------------------------------
 
@@ -149,6 +194,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
 
   const atTime = (day: string, hours: number, minutes = 0) =>
     startOfDay(day, zone) + hours * HOUR_MS + minutes * MIN_MS;
+  const cast = demoCast();
 
   return [
     {
@@ -176,7 +222,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
     {
       id: 'demo-cal-piano',
       feed_id: 'family',
-      title: "Maya's Piano Lesson",
+      title: `${cast.kid(0)}'s Piano Lesson`,
       location: 'Oak Street Music Studio',
       all_day: 0,
       start_at: atTime(today, 15, 30),
@@ -187,7 +233,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
     {
       id: 'demo-cal-soccer',
       feed_id: 'family',
-      title: "Leo's Soccer Practice",
+      title: `${cast.kid(1)}'s Soccer Practice`,
       location: 'Meadow Park Field 3',
       all_day: 0,
       start_at: atTime(today, 17, 0),
@@ -198,7 +244,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
     {
       id: 'demo-cal-dentist',
       feed_id: 'family',
-      title: "Sam's Dentist Appointment",
+      title: `${cast.parent2}'s Dentist Appointment`,
       location: 'Valley Dental',
       all_day: 0,
       start_at: atTime(tomorrow, 10, 30),
@@ -209,7 +255,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
     {
       id: 'demo-cal-art',
       feed_id: 'family',
-      title: "Nora's Art Club",
+      title: `${cast.kid(2)}'s Art Club`,
       location: 'Community Studio',
       all_day: 0,
       start_at: atTime(tomorrow, 16, 0),
@@ -220,7 +266,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
     {
       id: 'demo-cal-library',
       feed_id: 'family',
-      title: "Eli's Library Story Time",
+      title: `${cast.kid(3)}'s Library Story Time`,
       location: 'Town Library',
       all_day: 0,
       start_at: atTime(day2, 10, 0),
@@ -264,7 +310,7 @@ export function demoCalendarEventRecords(at = Date.now(), zone = tz()): DemoCale
     {
       id: 'demo-cal-bday-maya',
       feed_id: 'family',
-      title: "Maya's Birthday",
+      title: `${cast.kid(0)}'s Birthday`,
       location: 'The Burrow',
       all_day: 1,
       start_at: null,
@@ -330,6 +376,7 @@ export function demoPensieveStoredView(at = Date.now()): {
   const thisYear = Number(day.slice(0, 4));
   const monthDay = day.slice(5);
   const asOf = new Date(at).toISOString();
+  const cast = demoCast();
 
   const item1: StoredItem = {
     id: DEMO_PHOTO_IDS[0],
@@ -340,10 +387,7 @@ export function demoPensieveStoredView(at = Date.now()): {
     h: 720,
     durationSec: null,
     place: 'Oak Creek Trail',
-    people: [
-      { id: DEMO_PERSON_IDS.maya, name: 'Maya' },
-      { id: DEMO_PERSON_IDS.leo, name: 'Leo' },
-    ],
+    people: castPeople(cast, ['maya', 'leo']),
     livePhotoVideoId: '00000000-0000-4000-8000-000000000101',
   };
   const item2: StoredItem = {
@@ -355,11 +399,7 @@ export function demoPensieveStoredView(at = Date.now()): {
     h: 720,
     durationSec: null,
     place: 'The Burrow Backyard',
-    people: [
-      { id: DEMO_PERSON_IDS.leo, name: 'Leo' },
-      { id: DEMO_PERSON_IDS.nora, name: 'Nora' },
-      { id: DEMO_PERSON_IDS.eli, name: 'Eli' },
-    ],
+    people: castPeople(cast, ['leo', 'nora', 'eli']),
     livePhotoVideoId: '00000000-0000-4000-8000-000000000102',
   };
   const item3: StoredItem = {
@@ -371,10 +411,7 @@ export function demoPensieveStoredView(at = Date.now()): {
     h: 720,
     durationSec: null,
     place: 'The Burrow Kitchen',
-    people: [
-      { id: DEMO_PERSON_IDS.maya, name: 'Maya' },
-      { id: DEMO_PERSON_IDS.eli, name: 'Eli' },
-    ],
+    people: castPeople(cast, ['maya', 'eli']),
   };
   const item4: StoredItem = {
     id: DEMO_PHOTO_IDS[3],
@@ -385,11 +422,7 @@ export function demoPensieveStoredView(at = Date.now()): {
     h: 720,
     durationSec: null,
     place: 'Living Room',
-    people: [
-      { id: DEMO_PERSON_IDS.maya, name: 'Maya' },
-      { id: DEMO_PERSON_IDS.leo, name: 'Leo' },
-      { id: DEMO_PERSON_IDS.nora, name: 'Nora' },
-    ],
+    people: castPeople(cast, ['maya', 'leo', 'nora']),
   };
 
   return {
